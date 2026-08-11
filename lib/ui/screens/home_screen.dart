@@ -64,7 +64,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // body: CategoriesContent(),
       body: selectedCategory == null
           ? CategoriesContent(onCategoryClicked: onCategoryClicked)
-          : CategoriesDetailsContent(),
+          : CategoriesDetailsContent(category: selectedCategory!),
     );
   }
 

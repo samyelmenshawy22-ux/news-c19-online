@@ -20,13 +20,11 @@ class NewsApiService {
   }
 
   Future<List<ArticleModel>> getTopHeadlines({required String sourceId}) async {
-    final response = await _dio.get(
+    final response = await _dio.get<List<ArticleModel>>(
       ApiConstants.topHeadlines,
       queryParameters: {'sources': sourceId},
     );
-    final articles = response.data['articles'] as List;
-    return articles
-        .map((json) => ArticleModel.fromJson(json as Map<String, dynamic>))
-        .toList();
+    final articles = response.data!;
+    return articles;
   }
 }

@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:news_app_c19/models/article_model.dart';
 import 'package:news_app_c19/network/news_api_service.dart';
@@ -37,7 +38,11 @@ class _NewsListviewState extends State<NewsListview> {
           return const Center(child: CircularProgressIndicator());
         }
         if (snapshot.hasError) {
-          return Center(child: Text('Failed to load articles: ${snapshot.error}'));
+          final error = snapshot.error;
+          final message = error is DioException
+              ? error.message ?? 'Failed to load articles'
+              : 'Failed to load articles';
+          return Center(child: Text(message));
         }
         final articles = snapshot.data ?? [];
         if (articles.isEmpty) {

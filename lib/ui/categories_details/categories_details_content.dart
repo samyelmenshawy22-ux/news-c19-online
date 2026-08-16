@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:news_app_c19/core/network/dio_client.dart';
 import 'package:news_app_c19/models/category_model.dart';
@@ -40,8 +41,12 @@ class _CategoriesDetailsContentState extends State<CategoriesDetailsContent> {
           );
         }
         if (snapshot.hasError) {
+          final error = snapshot.error;
+          final message = error is DioException
+              ? error.message ?? 'Failed to load sources'
+              : 'Failed to load sources';
           return Scaffold(
-            body: Center(child: Text('Failed to load sources: ${snapshot.error}')),
+            body: Center(child: Text(message)),
           );
         }
         final sources = snapshot.data ?? [];

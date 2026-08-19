@@ -1,22 +1,21 @@
 import 'package:dio/dio.dart';
 
-/// Maps any caught error to a [DioException] carrying a friendly [DioException.message].
-DioException mapDioException(Object error, RequestOptions requestOptions) {
+import 'api_exception.dart';
+
+/// Maps anything thrown while calling the API into an [ApiException] carrying a
+/// friendly [ApiException.message].
+ApiException mapApiException(Object error) {
+  if (error is ApiException) return error;
   if (error is DioException) {
-    return DioException(
-      requestOptions: error.requestOptions,
-      response: error.response,
-      type: error.type,
-      error: error.error,
-      stackTrace: error.stackTrace,
-      message: _friendlyMessage(error),
+    return ApiException(
+      _friendlyMessage(error),
+      statusCode: error.response?.statusCode,
+      cause: error,
     );
   }
-  return DioException(
-    requestOptions: requestOptions,
-    type: DioExceptionType.unknown,
-    error: error,
-    message: 'Received unexpected data from the server.',
+  return ApiException(
+    'Received unexpected data from the server.',
+    cause: error,
   );
 }
 
@@ -29,12 +28,23 @@ String _friendlyMessage(DioException error) {
     case DioExceptionType.connectionError:
       return 'No internet connection. Please check your network.';
     case DioExceptionType.badResponse:
-      return _messageForStatus(error.response?.statusCode);
+      return _messageForResponse(error.response);
     case DioExceptionType.cancel:
       return 'Request was cancelled.';
     default:
       return 'Something went wrong. Please try again.';
   }
+}
+
+/// News API sends its own explanation on failures, e.g.
+/// `{"status":"error","code":"apiKeyInvalid","message":"..."}`. Prefer it over
+/// our generic text when it is there.
+String _messageForResponse(Response? response) {
+  final data = response?.data;
+  if (data is Map && data['message'] is String) {
+    return data['message'] as String;
+  }
+  return _messageForStatus(response?.statusCode);
 }
 
 String _messageForStatus(int? code) {

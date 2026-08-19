@@ -1,0 +1,101 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:news_app_c19/core/api_exception.dart';
+import 'package:news_app_c19/data/repositories/news_repository.dart';
+import 'package:news_app_c19/models/category_model.dart';
+import 'package:news_app_c19/models/news_response.dart';
+import 'package:news_app_c19/models/sources_response.dart';
+import 'package:news_app_c19/ui/categories_details/categories_details_content.dart';
+
+/// Swapped into [NewsRepository.instance] so the widget tree runs against it
+/// instead of the network. `error` is mutable so a retry can succeed.
+class _FakeNewsRepository implements NewsRepository {
+  List<Source> sources = [];
+  ApiException? error;
+
+  @override
+  Future<List<Source>> getSources(String category) async {
+    if (error != null) throw error!;
+    return sources;
+  }
+
+  @override
+  Future<List<Article>> getNews(String sourceId) async => [];
+}
+
+void main() {
+  late _FakeNewsRepository fake;
+  late NewsRepository realRepository;
+
+  setUp(() {
+    realRepository = NewsRepository.instance;
+    fake = _FakeNewsRepository();
+    NewsRepository.instance = fake;
+  });
+
+  tearDown(() => NewsRepository.instance = realRepository);
+
+  Future<void> pumpScreen(WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CategoriesDetailsContent(
+          categoryModel: CategoryModel.categories.first,
+        ),
+      ),
+    );
+  }
+
+  testWidgets('shows a spinner while the sources are loading', (tester) async {
+    await pumpScreen(tester);
+
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    await tester.pump();
+  });
+
+  testWidgets('shows the error message and retries when asked', (tester) async {
+    fake.error = const ApiException('Your API key is invalid.');
+
+    await pumpScreen(tester);
+    await tester.pump();
+
+    expect(find.text('Your API key is invalid.'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+
+    // Retry against a service that now works.
+    fake.error = null;
+    fake.sources = [Source(id: 'bbc-news', name: 'BBC News')];
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Your API key is invalid.'), findsNothing);
+    expect(find.text('BBC News'), findsOneWidget);
+  });
+
+  testWidgets('shows an empty state instead of a broken TabBar', (
+    tester,
+  ) async {
+    fake.sources = [];
+
+    await pumpScreen(tester);
+    await tester.pump();
+
+    expect(find.text('No sources for this category'), findsOneWidget);
+    expect(find.byType(TabBar), findsNothing);
+  });
+
+  testWidgets('builds one tab per source', (tester) async {
+    fake.sources = [
+      Source(id: 'bbc-news', name: 'BBC News'),
+      Source(id: 'cnn', name: 'CNN'),
+    ];
+
+    await pumpScreen(tester);
+    await tester.pump();
+
+    expect(find.byType(TabBar), findsOneWidget);
+    expect(find.text('BBC News'), findsOneWidget);
+    expect(find.text('CNN'), findsOneWidget);
+  });
+}

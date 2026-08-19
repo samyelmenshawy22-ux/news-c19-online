@@ -38,6 +38,8 @@ dependencies:
   flutter_svg: ^2.3.0
   dio: ^5.11.0
   pretty_dio_logger: ^1.4.0
+  get_time_ago: ^2.4.1
+  timeago: ^3.7.1
 
 dev_dependencies:
   flutter_test:

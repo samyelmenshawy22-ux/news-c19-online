@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:news_app_c19/core/dio_client.dart';
 import 'package:news_app_c19/core/news_api_service.dart';
@@ -36,6 +37,10 @@ class _CategoriesDetailsContentState extends State<CategoriesDetailsContent> {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return Center(child: CircularProgressIndicator());
         } else if (snapshot.hasError) {
+          final error = snapshot.error;
+          final message = error is DioException
+              ? error.message
+              : 'Unknown error';
           return Text(
             'Error: ${snapshot.error}',
             style: AppStyles.medium14White,
@@ -63,7 +68,10 @@ class _CategoriesDetailsContentState extends State<CategoriesDetailsContent> {
               ),
               body: TabBarView(
                 children: [
-                  ...sources.map((source) => NewsListview(sources: sources)),
+                  ...sources.map(
+                    (source) =>
+                        NewsListview(sources: sources, sourceId: source.id),
+                  ),
                 ],
               ),
             ),

@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:news_app_c19/core/api_exception.dart';
+import 'package:news_app_c19/core/di/service_locator.dart';
 import 'package:news_app_c19/data/repositories/news_repository.dart';
 import 'package:news_app_c19/models/category_model.dart';
 import 'package:news_app_c19/models/news_response.dart';
 import 'package:news_app_c19/models/sources_response.dart';
 import 'package:news_app_c19/ui/categories_details/cubit_sealed/categories_details_content.dart';
 
-/// Swapped into [NewsRepository.instance] so the widget tree runs against it
-/// instead of the network. `error` is mutable so a retry can succeed.
+/// Registered in [getIt] so the widget tree runs against it instead of the
+/// network. `error` is mutable so a retry can succeed.
 class _FakeNewsRepository implements NewsRepository {
   List<Source> sources = [];
   ApiException? error;
@@ -33,15 +34,17 @@ class _FakeNewsRepository implements NewsRepository {
 /// state layers, one behaviour.
 void main() {
   late _FakeNewsRepository fake;
-  late NewsRepository realRepository;
 
-  setUp(() {
-    realRepository = NewsRepository.instance;
+  setUp(() async {
+    // No "save the real one and put it back" dance: tests never call
+    // setupServiceLocator(), so nothing registered a real repository and there
+    // is nothing to restore. reset() returns a Future and must be awaited.
+    await getIt.reset();
     fake = _FakeNewsRepository();
-    NewsRepository.instance = fake;
+    getIt.registerSingleton<NewsRepository>(fake);
   });
 
-  tearDown(() => NewsRepository.instance = realRepository);
+  tearDown(() async => getIt.reset());
 
   Future<void> pumpScreen(WidgetTester tester) async {
     await tester.pumpWidget(

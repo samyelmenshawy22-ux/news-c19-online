@@ -1,5 +1,6 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:news_app_c19/core/api_exception.dart';
+import 'package:news_app_c19/core/di/service_locator.dart';
 import 'package:news_app_c19/data/repositories/news_repository.dart';
 import 'package:news_app_c19/models/news_response.dart';
 
@@ -32,9 +33,10 @@ class NewsError extends NewsSealedState {
 class NewsSealedCubit extends Cubit<NewsSealedState> {
   final NewsRepository _newsRepository;
 
-  /// Pass a fake repository in tests, nothing in the app.
+  /// Pass a fake repository in tests; the app passes nothing and the service
+  /// locator supplies the shared one.
   NewsSealedCubit({NewsRepository? newsRepository})
-    : _newsRepository = newsRepository ?? NewsRepository.instance,
+    : _newsRepository = newsRepository ?? getIt<NewsRepository>(),
       super(const NewsInitial());
 
   Future<void> getNews(String sourceId) async {

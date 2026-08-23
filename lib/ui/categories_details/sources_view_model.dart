@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:news_app_c19/core/api_exception.dart';
+import 'package:news_app_c19/core/di/service_locator.dart';
 import 'package:news_app_c19/data/repositories/news_repository.dart';
 import 'package:news_app_c19/models/sources_response.dart';
 
@@ -10,9 +11,10 @@ import 'package:news_app_c19/models/sources_response.dart';
 class SourcesViewModel extends ChangeNotifier {
   final NewsRepository _newsRepository;
 
-  /// Pass a fake repository in tests, nothing in the app.
+  /// Pass a fake repository in tests; the app passes nothing and the service
+  /// locator supplies the shared one.
   SourcesViewModel({NewsRepository? newsRepository})
-    : _newsRepository = newsRepository ?? NewsRepository.instance;
+    : _newsRepository = newsRepository ?? getIt<NewsRepository>();
 
   bool isLoading = false;
   String? errorMessage;

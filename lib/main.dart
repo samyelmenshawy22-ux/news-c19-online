@@ -1,8 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:hive_ce_flutter/hive_ce_flutter.dart';
+import 'package:news_app_c19/core/di/service_locator.dart';
+// Needed for Hive.registerAdapters(): it is an extension method, so without
+// this import the call simply does not resolve, and the error never mentions
+// a missing import.
+import 'package:news_app_c19/hive/hive_registrar.g.dart';
 import 'package:news_app_c19/ui/screens/home_screen.dart';
 import 'package:news_app_c19/utils/app_theme.dart';
 
-void main() {
+Future<void> main() async {
+  // Hive.initFlutter() reaches for path_provider, which is a plugin, so the
+  // bindings have to exist before it runs.
+  WidgetsFlutterBinding.ensureInitialized();
+
+  await Hive.initFlutter(); // picks the app documents directory for us
+  Hive.registerAdapters(); // teaches Hive about Source, Article and the caches
+
+  // Builds the object graph: boxes, dio, api service, local data source,
+  // repository. Everything below main() asks getIt for these.
+  await setupServiceLocator();
+
   runApp(const MyApp());
 }
 

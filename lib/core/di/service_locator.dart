@@ -67,7 +67,11 @@ Future<void> setupServiceLocator() async {
   // registerLazySingleton would be *wrong* for a cubit: every tab would share
   // one instance, and the first close() would kill it for all of them.
 
-  // Housekeeping: drop past-TTL entries so the boxes cannot grow forever.
-  // Deliberately not awaited — a slow eviction must not delay runApp().
+  // Housekeeping: drop entries past the retention window so the boxes cannot
+  // grow forever. Deliberately not awaited — a slow eviction must not delay
+  // runApp(). It therefore runs alongside the first screen's reads, which is
+  // safe precisely because it evicts on the *retention* horizon (a week) and
+  // not the freshness TTL (an hour): the only entries it can delete out from
+  // under a read are ones nothing would have wanted anyway.
   unawaited(getIt<NewsLocalDataSource>().evictExpired());
 }

@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الجلسة 21 — دمج Dio مع NewsAPI</title>
+<style>
+  :root{
+    --bg:#0f1115; --bg2:#161922; --fg:#e8e6e3; --muted:#9aa4b2; --accent:#7dd3fc; --border:#2a2f3a; --code-bg:#1c2029;
+  }
+  @media (prefers-color-scheme: light){
+    :root{ --bg:#ffffff; --bg2:#f6f7f9; --fg:#1a1d23; --muted:#5b6472; --accent:#0969da; --border:#e2e5ea; --code-bg:#f6f7f9; }
+  }
+  *{ box-sizing:border-box; }
+  html,body{ background:var(--bg); color:var(--fg); }
+  body{
+    direction: rtl; text-align: right;
+    font-family: "Segoe UI","Tahoma","Geeza Pro","Arial",sans-serif;
+    line-height:1.9; max-width: 860px; margin: 0 auto; padding: 32px 24px 80px;
+  }
+  h1,h2,h3{ border-bottom:1px solid var(--border); padding-bottom:.4em; margin-top:1.8em; }
+  h1{ font-size:1.7em; } h2{ font-size:1.35em; } h3{ font-size:1.1em; }
+  a{ color:var(--accent); }
+  blockquote{
+    margin: 1em 0; padding: .3em 1em; border-inline-start: 4px solid var(--accent);
+    background: var(--bg2); color: var(--muted);
+  }
+  ul,ol{ padding-inline-start: 1.6em; }
+  li{ margin: .5em 0; }
+  table{ border-collapse: collapse; width:100%; margin:1em 0; display:block; overflow-x:auto; }
+  th,td{ border:1px solid var(--border); padding:.5em .7em; }
+  th{ background:var(--bg2); }
+  hr{ border:none; border-top:1px solid var(--border); margin:2em 0; }
+  code{
+    direction: ltr; unicode-bidi: isolate; font-family: "Cascadia Code","Consolas","Courier New",monospace;
+    background: var(--code-bg); border-radius:4px; padding:.1em .35em; font-size:.9em;
+  }
+  pre{
+    direction: ltr; text-align:left; unicode-bidi: isolate;
+    background: var(--code-bg); border:1px solid var(--border); border-radius:8px;
+    padding:1em; overflow-x:auto; margin:1em 0;
+  }
+  pre code{ background:none; padding:0; border-radius:0; font-size:.9em; }
+  /* fenced blocks with no language tag are treated as Arabic-annotated
+     diagrams, not code -- keep them RTL like the surrounding prose */
+  pre.pre-rtl, pre.pre-rtl code{ direction: rtl; text-align: right; }
+</style>
+</head>
+<body>
+<h1>الجلسة 21 — دمج Dio مع NewsAPI: شرح سطر بسطر</h1>
+<p>هذا المستند يشرح كل حاجة اتضافت في فرع <code>feature/newsapi-dio-integration</code>:
+إيه المفهوم، ليه بنستخدمه، وإيه اللي بيعمله كل سطر في كل ملف اتغيّر. اقرأه
+جنب الكود، مش بدل ما تقرأ الكود.</p>
+<p>المستند المكمّل: <code>docs/dio-reference.ar.md</code> بيشرح مكتبة <code>Dio</code> نفسها
+بالتفصيل (كل كلاس، كل باراميتر). المستند ده بيشرح إزاي استخدمناها في التطبيق.</p>
+<blockquote>
+<p>ملاحظة: كل أكواد Dart/YAML جوه بلوكات الكود اتسابت زي ما هي بالإنجليزي —
+الكود ميتترجمش. أي اسم متغير أو كلاس أو باراميتر مذكور جوه الشرح العربي
+اتحط بين علامتين (<code>`</code>) عشان يفضل واضح ومنفصل عن الجملة العربية.</p>
+</blockquote>
+<hr>
+<h2>1. الصورة الكبيرة</h2>
+<p>قبل الفرع ده، التطبيق كان واجهة استاتيكية بالكامل: <code>CategoryModel.categories</code>
+كانت ليست مكتوبة يدوي، شاشة تفاصيل الفئة كانت بتعرض 8 تابات وهمية باسم
+&quot;CNN&quot;، وكل كارت خبر كان بيعرض نفس العنوان والكاتب والصورة الثابتة.</p>
+<p>الفرع ده بيستبدل البيانات الوهمية بطلبات حقيقية لموقع
+<a href="https://newsapi.org/docs">newsapi.org</a>، باستخدام <strong><code>Dio</code></strong> كـ HTTP client.
+تدفق البيانات دلوقتي بقى كده:</p>
+<pre class="pre-rtl"><code class="pre-rtl">تضغط على فئة (category)
+  -&gt; GET /v2/top-headlines/sources?category=&lt;id&gt;      (المصادر الحقيقية للفئة دي)
+  -&gt; بناء تاب واحد لكل مصدر
+  -&gt; لكل تاب: GET /v2/top-headlines?sources=&lt;sourceId&gt;  (الأخبار الحقيقية للمصدر ده)
+  -&gt; عرض كل خبر جوه NewsItem card
+</code></pre>
+<p>اتقدّم 3 مفاهيم جديدة، وكل واحد منهم ليه ملف هو &quot;الإجابة&quot; عليه:</p>
+<table>
+<thead>
+<tr>
+<th>الموضوع</th>
+<th>الملف</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>إعداد Dio HTTP client</td>
+<td><code>lib/core/network/dio_client.dart</code></td>
+</tr>
+<tr>
+<td>Dio interceptors لحقن مفتاح الـ API</td>
+<td><code>lib/core/network/api_key_interceptor.dart</code></td>
+</tr>
+<tr>
+<td>PrettyDioLogger</td>
+<td>برضو <code>lib/core/network/dio_client.dart</code> (بيتسجل هناك)</td>
+</tr>
+</tbody></table>
+<p>باقي الملفات (الموديلات، السيرفس، تعديلات الواجهة) هي مجرد &quot;أسلاك توصيل&quot;
+عشان الـ 3 حاجات دول يبقى ليهم شكل ملموس على شاشة حقيقية بدل ما يفضلوا
+في REPL بس.</p>
+<hr>
+<h2>2. <code>pubspec.yaml</code></h2>
+<pre><code class="language-yaml">dependencies:
+  dio: ^5.7.0
+  pretty_dio_logger: ^1.4.0
+</code></pre>
+<ul>
+<li><strong><code>dio</code></strong> — مكتبة الـ HTTP client. بتيجي بدل ما كنت هتعمله بمكتبة
+<code>http</code> المدمجة في Dart أو بـ <code>HttpClient</code> الخام. <code>Dio</code> بيديك
+interceptors، وفك تشفير JSON تلقائي، ومهلات زمنية (timeouts)، وإلغاء
+طلبات، وكائنات أخطاء (error objects) أحسن بكتير من غيرها، كل ده من غير
+ما تعمل حاجة زيادة.</li>
+<li><strong><code>pretty_dio_logger</code></strong> — مكتبة تانية (third-party) بتشتغل كـ interceptor
+لـ <code>Dio</code> وبتطبع كل request/response في الـ console بشكل منظم. مالهاش أي
+تأثير على سلوك التطبيق، بس بتأثر على اللي إنت شايفه وإنت شغال بس.</li>
+</ul>
+<p>بعد ما نضيف المكتبتين دول، <code>flutter pub get</code> بينزّلهم ويحدّث <code>pubspec.lock</code>
+(ملف القفل ده بيثبّت الإصدارات المحددة اللي اتحلّت عشان أي بيلد يبقى
+نفسه بالظبط في كل مرة).</p>
+<hr>
+<h2>3. <code>lib/core/network/api_constants.dart</code></h2>
+<pre><code class="language-dart">class ApiConstants {
+  ApiConstants._();
+
+  static const String baseUrl = &quot;https://newsapi.org/v2/&quot;;
+
+  // Replace with your own key from https://newsapi.org/account before running.
+  // Never commit a real key here.
+  static const String apiKey = &quot;YOUR_NEWSAPI_KEY_HERE&quot;;
+
+  static const String topHeadlinesSources = &quot;top-headlines/sources&quot;;
+  static const String topHeadlines = &quot;top-headlines&quot;;
+}
+</code></pre>
+<p>شرح سطر بسطر:</p>
+<ul>
+<li><code>class ApiConstants {</code> — كلاس عادي بيتستخدم بس كـ &quot;namespace&quot; (مساحة
+أسماء) للثوابت (constants). مفيهوش بيانات خاصة بكائن (instance).</li>
+<li><code>ApiConstants._();</code> — <strong>constructor خاص (private) بدون اسم إضافي</strong>
+(تحته سفلي <code>_</code> في الأول بيخلّيه خاص بالملف/المكتبة دي بس). بما إنه هو
+الـ constructor الوحيد وهو خاص، مفيش حد من برّه الملف يقدر يعمل
+<code>ApiConstants()</code>. الأسلوب ده هو الطريقة القياسية في Dart عشان تقول &quot;الكلاس
+ده مش المفروض حد يعمل منه instance، هو مجرد حاوية للثوابت&quot;.</li>
+<li><code>static const String baseUrl = ...</code> — كلمة <code>static</code> معناها إن المتغير ده
+تابع للكلاس مش لكائن معين (يعني بتنده عليه بـ <code>ApiConstants.baseUrl</code> من
+غير ما تعمل object). و<code>const</code> معناها إنه قيمة ثابتة وقت الـ compile —
+بتتخبز جوه التطبيق نفسه، مش بتتحسب وقت التشغيل. ده الـ base URL بتاع
+NewsAPI مع رقم النسخة (version)؛ كل endpoint بعد كده بيتبني نسبةً ليه.</li>
+<li><code>apiKey</code> — المفتاح اللي NewsAPI بيتحقق بيه من كل طلب. اتسابت <strong>عمداً كـ
+placeholder</strong> في كل commit. المفتاح الحقيقي <strong>ممنوع</strong> يتعمله commit
+للـ git — أي حد يشوف الريبو (أو حتى الـ history بتاعه) ممكن يقرأ المفتاح
+ويستهلك الكوتة (quota) بتاعتك. كل طالب/مبرمج بيحط مفتاحه هو هنا <strong>محلياً
+بس</strong> وميعملش stage للتعديل ده أبداً.</li>
+<li><code>topHeadlinesSources</code> / <code>topHeadlines</code> — الـ endpoint paths اللي التطبيق
+بيستخدمهم، اتحطوا كـ ثوابت (constants) بدل ما يتكرروا كـ strings سايبة
+جوه ملف الـ service. لو NewsAPI غيّرت أي path يوماً ما، هيبقى فيه مكان
+واحد بس تعدّل فيه.</li>
+</ul>
+<hr>
+<h2>4. <code>lib/core/network/api_key_interceptor.dart</code></h2>
+<pre><code class="language-dart">import &#39;package:dio/dio.dart&#39;;
+import &#39;package:news_app_c19/core/network/api_constants.dart&#39;;
+
+class ApiKeyInterceptor extends Interceptor {
+  @override
+  void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    options.headers[&#39;X-Api-Key&#39;] = ApiConstants.apiKey;
+    handler.next(options);
+  }
+}
+</code></pre>
+<p>ده الإجابة العملية على موضوع &quot;Dio interceptors لحقن مفتاح الـ API&quot;.</p>
+<ul>
+<li><code>class ApiKeyInterceptor extends Interceptor</code> — <code>Interceptor</code> هو كلاس
+مكتبة <code>Dio</code> بتوفره وفيه 3 دوال (methods) ممكن تعمل لها override:
+<code>onRequest</code>، <code>onResponse</code>، و<code>onError</code>. أي طلب/رد بيعدّي على <code>Dio</code>
+instance بيعدّي على كل الـ interceptors المسجلة عليه، بالترتيب. ده زي
+الـ middleware بتاعة Express أو OkHttp بس بنسخة <code>Dio</code>.</li>
+<li><code>onRequest(RequestOptions options, RequestInterceptorHandler handler)</code> —
+الدالة دي بتتنفذ <strong>قبل</strong> ما الطلب يتبعت فعلياً على الشبكة. <code>options</code> هو
+الطلب اللي لسه بيتبني وممكن تعدّل فيه (method، path، headers، query
+params، body، إلخ). و<code>handler</code> هو الطريقة اللي بتقول بيها لـ <code>Dio</code> يعمل
+إيه بعد كده.</li>
+<li><code>options.headers[&#39;X-Api-Key&#39;] = ApiConstants.apiKey;</code> — بتعدّل في الطلب
+الخارج عشان تضيف HTTP header. NewsAPI بيقبل المفتاح إما كـ header
+(<code>X-Api-Key</code>) أو كـ query parameter (<code>apiKey=...</code>)؛ هنا استخدمنا الـ
+header عشان المفتاح ميبقاش ظاهر جوه كل URL بيتسجل أو يتخزن (cache).</li>
+<li><code>handler.next(options);</code> — بيقول لـ <code>Dio</code> &quot;كمّل معالجة الطلب ده
+بالـ options (اللي ممكن تكون اتعدلت)&quot;. النقطة دي مهمة جداً: لو نسيت تنده
+على <code>handler.next(options)</code> (أو <code>.resolve(...)</code>/<code>.reject(...)</code>)،
+<strong>الطلب هيفضل معلّق للأبد</strong> — مفيش حاجة بتقول لـ <code>Dio</code> كمّل.</li>
+</ul>
+<p>النتيجة: بما إن الـ interceptor ده مسجل مرة واحدة على الـ <code>Dio</code> instance
+المشترك (شوف القسم الجاي)، <strong>كل طلب في التطبيق بيتحقن فيه المفتاح
+أوتوماتيك</strong> — <code>NewsApiService</code> مش محتاج يفكر في موضوع الـ auth خالص. ده
+بالظبط الهدف من الـ interceptors: تسحب الحاجات اللي بتتكرر في كل مكان
+(auth، logging، retry، تجديد التوكنز) بره كل نقطة نداء (call site) لوحدها.</p>
+<hr>
+<h2>5. <code>lib/core/network/dio_client.dart</code></h2>
+<pre><code class="language-dart">import &#39;package:dio/dio.dart&#39;;
+import &#39;package:pretty_dio_logger/pretty_dio_logger.dart&#39;;
+import &#39;package:news_app_c19/core/network/api_constants.dart&#39;;
+import &#39;package:news_app_c19/core/network/api_key_interceptor.dart&#39;;
+
+class DioClient {
+  static Dio? _dio;
+
+  static Dio get instance {
+    _dio ??= _build();
+    return _dio!;
+  }
+
+  static Dio _build() {
+    final dio = Dio(
+      BaseOptions(
+        baseUrl: ApiConstants.baseUrl,
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 15),
+      ),
+    );
+
+    dio.interceptors.addAll([
+      ApiKeyInterceptor(),
+      PrettyDioLogger(
+        requestHeader: true,
+        requestBody: true,
+        responseBody: true,
+        compact: true,
+      ),
+    ]);
+
+    return dio;
+  }
+}
+</code></pre>
+<p>ده الإجابة على &quot;إعداد Dio HTTP client&quot; — وهنا كمان بيتسجل الـ logger.</p>
+<ul>
+<li><p><code>static Dio? _dio;</code> — متغير خاص (private)، static، وممكن يكون <code>null</code>.
+بيبدأ بـ <code>null</code>. هنا هيتخزن الـ <code>Dio</code> instance المشترك بعد ما يتبني
+مرة واحدة.</p>
+</li>
+<li><p><code>static Dio get instance { _dio ??= _build(); return _dio!; }</code> — ده
+<strong>lazy singleton getter</strong>. العلامة <code>??=</code> معناها &quot;خصص القيمة بس لو كانت
+<code>null</code> حالياً&quot;. أول مرة أي حد يقرأ <code>DioClient.instance</code>، <code>_build()</code>
+بتتنفذ والنتيجة بتتخزن (cache)؛ أي نداء بعد كده بيرجّع نفس الـ <code>Dio</code>
+object على طول من غير ما يعيد البناء.
+الـ <code>_dio!</code> بتأكد إن القيمة مش <code>null</code> (آمن هنا لأن السطر اللي فوقه
+بيضمن كده).</p>
+<p>ليه singleton أصلاً؟ الـ <code>Dio</code> instance المفروض يتكرر استخدامه —
+لو عملت instance جديد لكل طلب هتحتاج تسجّل الـ interceptors من الأول في
+كل مرة، وهتخسر أي connection pooling الـ <code>Dio</code> أو الـ HTTP client
+اللي تحته بيعمله. الحل القياسي هو client واحد مشترك للتطبيق كله.</p>
+</li>
+<li><p><code>Dio(BaseOptions(...))</code> — بيبني الـ client. <code>BaseOptions</code> بيحمل
+إعدادات تنطبق على <strong>كل</strong> طلب بيتعمل بالـ instance ده، عشان كل نداء
+لوحده مايكررهاش:</p>
+<ul>
+<li><code>baseUrl</code> — بيتحط في أول أي path نسبي بتبعته لـ <code>.get()</code>، <code>.post()</code>،
+إلخ. علشان كده <code>NewsApiService</code> بيكتفي بـ
+<code>_dio.get(&#39;top-headlines&#39;)</code> بدل ما يكتب الـ URL كامل.</li>
+<li><code>connectTimeout</code> — قد إيه <code>Dio</code> هيستنى عشان يفتح اتصال TCP قبل ما
+يستسلم ويرمي <code>DioException</code>.</li>
+<li><code>receiveTimeout</code> — قد إيه <code>Dio</code> هيستنى جسم الرد (response body) عشان
+يوصل بالكامل بعد ما الاتصال يتم. الاتنين هنا 15 ثانية — وقت كافي
+لعرض على شبكة موبايل، بس مش طويل قوي عشان لو الشبكة واقعة الواجهة
+متعلقش للأبد.</li>
+</ul>
+</li>
+<li><p><code>dio.interceptors.addAll([...])</code> — <code>dio.interceptors</code> هو
+<code>List&lt;Interceptor&gt;</code> (تقنياً كائن <code>Interceptors</code>، بس بتتعامل معاه زي
+الليست). <strong>الترتيب مهم</strong>: الـ interceptors بتنفّذ <code>onRequest</code>
+بالترتيب اللي اتضافوا بيه، و<code>onResponse</code>/<code>onError</code> بترتيب <strong>معكوس</strong>
+(زي البصلة، طبقة جوه طبقة). هنا:</p>
+<ol>
+<li><code>ApiKeyInterceptor()</code> بيتنفذ الأول في الطريق الخارج — بيحقن الـ
+header.</li>
+<li><code>PrettyDioLogger(...)</code> بيتنفذ التاني — يعني وقت ما بيسجل الطلب،
+الـ header بتاع <code>X-Api-Key</code> يبقى موجود فعلاً وهيتطبع هو كمان
+(لازم تنبّه عليها في الحصة: متعملش شير للـ console ده وفيه مفتاح
+حقيقي).</li>
+</ol>
+<p>باراميترات <code>PrettyDioLogger</code> المستخدمة هنا:</p>
+<ul>
+<li><code>requestHeader: true</code> — يطبع الـ headers الخارجة (بما فيها المفتاح
+المحقون).</li>
+<li><code>requestBody: true</code> — يطبع جسم الطلب الخارج (فاضي في حالة الـ GET
+عندنا، بس هيبقى مهم أول ما تضيف POST).</li>
+<li><code>responseBody: true</code> — يطبع جسم الرد بصيغة JSON، عشان تشوف شكل
+البيانات الحقيقية اللي راجعة من NewsAPI في الـ console من غير ما
+تفتح أداة تانية زي Postman.</li>
+<li><code>compact: true</code> — شكل مضغوط في بلوك واحد بدل الشكل الافتراضي الطويل
+متعدد الأسطر بتاع <code>Dio</code>. شوف <code>docs/dio-reference.ar.md</code> عشان قائمة
+كل باراميترات المكتبة دي.</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2>6. <code>lib/models/source_model.dart</code></h2>
+<pre><code class="language-dart">class SourceModel {
+  final String id;
+  final String name;
+
+  SourceModel({required this.id, required this.name});
+
+  factory SourceModel.fromJson(Map&lt;String, dynamic&gt; json) {
+    return SourceModel(
+      id: json[&#39;id&#39;] as String,
+      name: json[&#39;name&#39;] as String,
+    );
+  }
+}
+</code></pre>
+<ul>
+<li><code>final String id; final String name;</code> — حقول ثابتة (immutable). رد
+<code>/top-headlines/sources</code> من NewsAPI فيه حقول تانية كتير
+(<code>description</code>، <code>url</code>، <code>category</code>، <code>language</code>، <code>country</code>) بس التطبيق
+محتاج بس <code>id</code> (بيتستخدم في طلب الأخبار) و<code>name</code> (بيتستخدم كاسم للتاب)،
+فده اللي اتعمله موديل بس. متعملش موديل لحقول مش هتستخدمها.</li>
+<li><code>SourceModel({required this.id, required this.name});</code> — constructor
+باستخدام اختصار Dart <code>this.field</code>، والاتنين <code>required</code> لأنه مفيش قيمة
+افتراضية منطقية للاتنين.</li>
+<li><code>factory SourceModel.fromJson(Map&lt;String, dynamic&gt; json)</code> —
+<strong>factory constructor</strong>: على عكس الـ constructor العادي، الـ factory
+ممكن يحتوي على منطق (logic) ومش لازم يرجّع instance جديد كل مرة (هنا
+دايماً بيرجّع، بس الآلية دي بتسمح بحاجات زي الـ caching أو رجوع نوع
+فرعي مختلف). ده الأسلوب القياسي في Dart لـ &quot;ابنيلي object من JSON map
+اتفك تشفيره&quot;.</li>
+<li><code>json[&#39;id&#39;] as String</code> — رد NewsAPI بيتفك تشفيره تلقائي بواسطة <code>Dio</code>
+لـ <code>Map&lt;String, dynamic&gt;</code> (شوف القسم 8). الوصول للقيمة بالـ index
+بيرجّع <code>dynamic</code>، فـ <code>as String</code> بيحوّلها للنوع المتوقع. لو الحقل
+كان ناقص أو من نوع غلط، السطر ده هيرمي exception — بالعمد، لأن مصدر
+من غير <code>id</code> مشكلة تستاهل إنها تظهر بوضوح بدل ما تظهر كتاب فاضي بهدوء.</li>
+</ul>
+<hr>
+<h2>7. <code>lib/models/article_model.dart</code></h2>
+<pre><code class="language-dart">class ArticleModel {
+  final String sourceName;
+  final String? author;
+  final String title;
+  final String? description;
+  final String url;
+  final String? urlToImage;
+  final String publishedAt;
+
+  ArticleModel({
+    required this.sourceName,
+    required this.author,
+    required this.title,
+    required this.description,
+    required this.url,
+    required this.urlToImage,
+    required this.publishedAt,
+  });
+
+  factory ArticleModel.fromJson(Map&lt;String, dynamic&gt; json) {
+    return ArticleModel(
+      sourceName: (json[&#39;source&#39;]?[&#39;name&#39;] as String?) ?? &#39;&#39;,
+      author: json[&#39;author&#39;] as String?,
+      title: (json[&#39;title&#39;] as String?) ?? &#39;&#39;,
+      description: json[&#39;description&#39;] as String?,
+      url: (json[&#39;url&#39;] as String?) ?? &#39;&#39;,
+      urlToImage: json[&#39;urlToImage&#39;] as String?,
+      publishedAt: (json[&#39;publishedAt&#39;] as String?) ?? &#39;&#39;,
+    );
+  }
+}
+</code></pre>
+<p>نفس نمط <code>SourceModel</code>، بس فيه فرق مهم: <strong>الـ nullability</strong> (إمكانية إن
+القيمة تكون <code>null</code>).</p>
+<ul>
+<li><code>String? author</code>، <code>String? description</code>، <code>String? urlToImage</code> —
+NewsAPI بيرجّع <code>null</code> للحقول دي كتير (وكالات الأنباء غالباً بتسيب
+الكاتب فاضي؛ كتير من المقالات مفيهاش صورة). لو عملنا الحقول دي
+non-nullable بقيمة افتراضية <strong>جوه الموديل</strong>، هنكون بنكدب على شكل
+البيانات الحقيقية اللي بتيجي من الـ API — طبقة الواجهة (UI) هي اللي
+المفروض تقرر إزاي تتعامل مع الفراغ ده (شوف القسم 10).</li>
+<li><code>sourceName</code>، <code>title</code>، <code>url</code>، <code>publishedAt</code> اتعملهم موديل كـ
+<code>String</code> غير قابلة لـ <code>null</code>، بس لاحظ إن الـ parsing برضو بيحمي نفسه
+من الـ <code>null</code>: <code>(json[&#39;title&#39;] as String?) ?? &#39;&#39;</code>. ده معناه: حوّل
+القيمة لـ <code>String?</code> قابلة للـ <code>null</code> الأول (آمن حتى لو الحقل ناقص أو
+<code>null</code>)، وبعدين <code>?? &#39;&#39;</code> بترجع سترينج فاضي كـ fallback. ده مختلف عن
+<code>json[&#39;title&#39;] as String</code>، اللي كانت هترمي exception لو <code>title</code> جت
+<code>null</code>. الـ 4 حقول اللي &quot;غالباً هتكون موجودة دايماً&quot; بترجع سترينج
+فاضي بدل الكراش؛ الـ 3 حقول اللي معروف إن NewsAPI بتسيبها فاضية اتسابت
+<code>nullable</code> فعلاً عشان الواجهة تعرض fallback <strong>مقصود</strong> (زي &quot;By:
+<code>&lt;اسم المصدر&gt;</code>&quot;) بدل سترينج فاضي.</li>
+<li><code>json[&#39;source&#39;]?[&#39;name&#39;] as String?</code> — <code>source</code> نفسه عبارة عن object
+متداخل (<code>{&quot;id&quot;: ..., &quot;name&quot;: ...}</code>) في رد الـ API، مش حقل مباشر.
+علامة <code>?.</code> (الوصول الآمن للـ null) معناها &quot;لو <code>json[&#39;source&#39;]</code> كانت
+<code>null</code>، متحاولش حتى توصل لـ <code>[&#39;name&#39;]</code> — رجّع <code>null</code> على طول&quot; بدل ما
+ترمي exception.</li>
+</ul>
+<hr>
+<h2>8. <code>lib/network/news_api_service.dart</code></h2>
+<pre><code class="language-dart">class NewsApiService {
+  final Dio _dio;
+
+  NewsApiService(this._dio);
+
+  Future&lt;List&lt;SourceModel&gt;&gt; getSources({required String category}) async {
+    final response = await _dio.get(
+      ApiConstants.topHeadlinesSources,
+      queryParameters: {&#39;category&#39;: category},
+    );
+    final sources = response.data[&#39;sources&#39;] as List;
+    return sources
+        .map((json) =&gt; SourceModel.fromJson(json as Map&lt;String, dynamic&gt;))
+        .toList();
+  }
+
+  Future&lt;List&lt;ArticleModel&gt;&gt; getTopHeadlines({required String sourceId}) async {
+    final response = await _dio.get(
+      ApiConstants.topHeadlines,
+      queryParameters: {&#39;sources&#39;: sourceId},
+    );
+    final articles = response.data[&#39;articles&#39;] as List;
+    return articles
+        .map((json) =&gt; ArticleModel.fromJson(json as Map&lt;String, dynamic&gt;))
+        .toList();
+  }
+}
+</code></pre>
+<p>ده الملف الوحيد في التطبيق اللي بينده على <code>.get()</code> بتاع <code>Dio</code> مباشرةً —
+أي شاشة تانية بتعدّي من خلاله بدل ما تلمس <code>Dio</code> بنفسها. ده حد فاصل
+(boundary) اتعمل بالعمد: كود الواجهة (UI) مش المفروض يعرف حاجة عن HTTP
+أو query params أو شكل الـ JSON.</p>
+<ul>
+<li><code>final Dio _dio; NewsApiService(this._dio);</code> — الـ service بياخد
+الـ <code>Dio</code> instance بتاعه عن طريق <strong>constructor injection</strong> بدل ما
+ينده على <code>DioClient.instance</code> جوّاه هو نفسه. ده اللي بيخلّي ممكن إنك
+تدخّل <code>Dio</code> وهمي (mock) في تست من غير ما تلمس الكلاس ده خالص.</li>
+<li><code>Future&lt;List&lt;SourceModel&gt;&gt; getSources({required String category}) async</code>
+— بترجّع <code>Future</code> لأن طلبات الشبكة async بطبيعتها؛ كلمة <code>async</code> بتسمح
+لجسم الدالة يستخدم <code>await</code> بدل ما يسلسل <code>.then()</code>.</li>
+<li><code>await _dio.get(path, queryParameters: {...})</code> — بيبعت طلب GET لـ
+<code>baseUrl + path</code> (الـ <code>baseUrl</code> جاية من <code>BaseOptions</code> في القسم 5،
+فالنتيجة بتبقى <code>https://newsapi.org/v2/top-headlines/sources</code>).
+<code>queryParameters</code> هو <code>Map&lt;String, dynamic&gt;</code> بيعمله <code>Dio</code> URL-encode
+ويضيفه أوتوماتيك زي <code>?category=business</code> من غير ما تعمل concatenation
+يدوي للسترينج.</li>
+<li><code>response.data</code> — الـ <code>Response.data</code> بتاعة <code>Dio</code> أصلاً <strong>متفك
+تشفيرها</strong>. بما إن نوع محتوى الرد (content-type) هو <code>application/json</code>،
+الـ transformer الافتراضي بتاع <code>Dio</code> يكون خلاص حوّل الرد لـ
+<code>Map&lt;String, dynamic&gt;</code> (أو <code>List</code> أو قيمة أولية)، من غير ما تحتاج
+تعمل <code>jsonDecode</code> يدوي في أي مكان في التطبيق.</li>
+<li><code>response.data[&#39;sources&#39;] as List</code> — NewsAPI بيغلّف المصفوفة تحت
+مفتاح <code>sources</code> (الشكل الكامل: <code>{&quot;status&quot;: &quot;ok&quot;, &quot;sources&quot;: [...]}</code>).
+بيتحوّل لـ <code>List</code> خام الأول لأن نوع العناصر جواها <code>dynamic</code> لحد ما
+كل عنصر يتحول للنوع الصح.</li>
+<li><code>.map((json) =&gt; SourceModel.fromJson(json as Map&lt;String, dynamic&gt;)).toList()</code>
+— بيحوّل كل عنصر JSON خام في الليست لـ <code>SourceModel</code> مضبوط النوع.
+الـ <code>.map</code> كسول (lazy)، فـ <code>.toList()</code> بيجبره ينفّذ فعلياً ويرجّع
+<code>List&lt;SourceModel&gt;</code> حقيقية.</li>
+<li><code>getTopHeadlines</code> بتمشي بنفس الشكل بالظبط، بس على endpoint مختلف
+وquery param مختلف (<code>sources=&lt;id&gt;</code> بدل <code>category=&lt;id&gt;</code>) ومفتاح رد
+مختلف (<code>articles</code> بدل <code>sources</code>).</li>
+</ul>
+<p><strong>ليه <code>sources=</code> بدل <code>country=</code>+<code>category=</code> لجلب قائمة الأخبار:</strong>
+<code>top-headlines?country=us&amp;category=X</code> ممكن يرجّع <code>200 OK</code> بمصفوفة
+<code>articles</code> فاضية تماماً لبعض تركيبات الفئة/المفتاح — يعني شاشة فاضية
+بهدوء من غير أي خطأ، مش كويسة أبداً في عرض حي (live demo). لما تجيب
+الأخبار بالمصدر (<code>sources</code>) اللي رجع من الـ endpoint التاني، بتتجنب
+المشكلة دي تماماً، وكمان ده اللي بيخلي التابات ليها معنى فعلاً (كل تاب
+بيمثّل مصدر نشر معين، مش مجرد &quot;دولة/فئة&quot; عامة).</p>
+<hr>
+<h2>9. <code>lib/ui/categories_details/categories_details_content.dart</code></h2>
+<p>كان قبل كده <code>StatelessWidget</code> وفيه <code>List&lt;String&gt; sources</code> ليست مكتوبة
+يدوي (<code>[&quot;CNN&quot;, &quot;CNN&quot;, ...]</code>). دلوقتي:</p>
+<pre><code class="language-dart">class CategoriesDetailsContent extends StatefulWidget {
+  final CategoryModel category;
+  const CategoriesDetailsContent({super.key, required this.category});
+  @override
+  State&lt;CategoriesDetailsContent&gt; createState() =&gt; _CategoriesDetailsContentState();
+}
+</code></pre>
+<ul>
+<li>اتحوّل من <code>StatelessWidget</code> لـ <code>StatefulWidget</code> لأنه دلوقتي محتاج
+<strong>يحتفظ بـ <code>Future</code></strong> عبر إعادات البناء (rebuilds) (شوف تحت) —
+الـ stateless widgets بتعيد بناء الـ <code>build()</code> بتاعتها من الصفر كل
+مرة من غير ما تفتكر حاجة بين المرات، وده كان هيعني إن منطق الجلب
+(fetch) لو كان جوه <code>build()</code> كان هيتكرر تنفيذ الطلب على السيرفر مع كل
+إعادة بناء.</li>
+<li><code>final CategoryModel category;</code> — الـ widget دلوقتي بياخد الفئة اللي
+اتضغط عليها كـ باراميتر إلزامي في الـ constructor بدل ما يفترض
+حاجة معينة يعرضها.</li>
+</ul>
+<pre><code class="language-dart">class _CategoriesDetailsContentState extends State&lt;CategoriesDetailsContent&gt; {
+  final NewsApiService _newsApiService = NewsApiService(DioClient.instance);
+  late Future&lt;List&lt;SourceModel&gt;&gt; _sourcesFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _sourcesFuture = _newsApiService.getSources(category: widget.category.id);
+  }
+</code></pre>
+<ul>
+<li><code>NewsApiService(DioClient.instance)</code> — هنا بالظبط بيتسلم الـ singleton
+المشترك بتاع <code>Dio</code> من القسم 5 للـ service.</li>
+<li><code>late Future&lt;List&lt;SourceModel&gt;&gt; _sourcesFuture;</code> — كلمة <code>late</code> لأنه
+مش بياخد قيمة وقت التعريف؛ بياخدها جوه <code>initState</code>. تعريفه كـ حقل
+(field) في الكلاس (مش متغير محلي جوه <code>build</code>) هو اللي بيمنع إعادة
+الجلب مع كل إعادة بناء — <code>initState</code> بتتنفذ مرة واحدة بالظبط في عمر
+الـ widget instance ده.</li>
+<li><code>initState()</code> — دالة من دورة حياة (lifecycle) الـ <code>State</code>، بتتنفذ
+مرة واحدة، فوراً بعد ما الـ widget يتحط في شجرة الواجهة (tree)، وقبل
+أول <code>build()</code>. تنفيذ طلب الشبكة هنا (مش جوه <code>build()</code>) هو الأسلوب
+القياسي في Flutter لـ &quot;اجلب البيانات مرة واحدة أول ما الشاشة تظهر&quot;.</li>
+</ul>
+<pre><code class="language-dart">  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder&lt;List&lt;SourceModel&gt;&gt;(
+      future: _sourcesFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+        }
+        if (snapshot.hasError) {
+          return Scaffold(body: Center(child: Text(&#39;Failed to load sources: ${snapshot.error}&#39;)));
+        }
+        final sources = snapshot.data ?? [];
+        if (sources.isEmpty) {
+          return const Scaffold(body: Center(child: Text(&#39;No sources found for this category&#39;)));
+        }
+        return DefaultTabController(
+          length: sources.length,
+          child: Scaffold(
+            appBar: AppBar(
+              bottom: TabBar(
+                tabs: sources.map((source) =&gt; Tab(text: source.name)).toList(),
+              ),
+            ),
+            body: TabBarView(
+              children: [
+                ...sources.map((source) =&gt; NewsListview(
+                  newsApiService: _newsApiService,
+                  sourceId: source.id,
+                )),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+</code></pre>
+<ul>
+<li><code>FutureBuilder&lt;List&lt;SourceModel&gt;&gt;</code> — widget في Flutter بيعيد بناء
+نفسه بناءً على حالة <code>Future</code>: قيد الانتظار، فيه خطأ، أو خلص وفيه
+بيانات. ده الجسر القياسي بين مصدر بيانات async وإعادة بناء الـ
+widgets بشكل متزامن (synchronous)، من غير ما تعمل <code>setState</code> بنفسك
+يدوياً.</li>
+<li><code>snapshot.connectionState == ConnectionState.waiting</code> — <code>true</code>
+طول ما الـ future لسه ما خلصش → يظهر spinner.</li>
+<li><code>snapshot.hasError</code> — <code>true</code> لو الـ future خلص عن طريق إنه <strong>رمى
+exception</strong> (زي <code>DioException</code> بسبب timeout، أو 401 بسبب مفتاح غلط،
+أو فشل تحويل نوع بسبب JSON غير متوقع). <code>snapshot.error</code> بيحمل الكائن
+اللي اترمى، وبيتحط مباشرة جوه نص الخطأ (مناسب لعرض تعليمي؛ تطبيق
+حقيقي هيحتاج يحوّل كل نوع exception لرسالة أوضح للمستخدم).</li>
+<li><code>snapshot.data ?? []</code> — أول ما يخلص من غير خطأ، <code>snapshot.data</code>
+بيحمل الـ <code>List&lt;SourceModel&gt;</code> اللي الـ future وصل لها. الـ <code>?? []</code>
+إجراء احترازي (نظام الأنواع بيسمح إن <code>data</code> تكون <code>null</code> حتى في حالة
+الاكتمال).</li>
+<li>التحقق من الليست الفاضية — بيتعامل مع حالة &quot;200 OK بس فعلاً مفيش
+حاجة اترجعت&quot; كحالة منفصلة عن حالتي التحميل والخطأ، عشان محدش يلخبط
+بينهم.</li>
+<li><code>DefaultTabController(length: sources.length, ...)</code> — نفس الـ widget
+بتاع النسخة الاستاتيكية الأصلية، بس دلوقتي مربوط بالليست الحقيقية
+متغيرة الطول بدل رقم <code>8</code> ثابت.</li>
+<li><code>sources.map((source) =&gt; Tab(text: source.name)).toList()</code> — تاب
+واحد لكل اسم مصدر حقيقي (زي &quot;BBC News&quot;، &quot;CNN&quot;، &quot;Reuters&quot; — أياً كان
+اللي عند NewsAPI فعلاً للفئة دي)، بدل النسخة القديمة اللي كانت بتلف
+على ليست وهمية بتتكرر فيها &quot;CNN&quot;.</li>
+<li><code>NewsListview(newsApiService: _newsApiService, sourceId: source.id)</code>
+— عرض ليست واحد لكل تاب، وكل واحد بيتقال له بالظبط أي مصدر يجيب
+أخباره. تمرير <code>_newsApiService</code> من فوق (بدل ما كل <code>NewsListview</code> تبني
+نسخة <code>service</code> بتاعتها) معناه إن كل التابات بتشارك نفس الـ
+service/الـ <code>Dio</code> instance — client واحد، مجموعة interceptors واحدة،
+للشاشة كلها.</li>
+</ul>
+<hr>
+<h2>10. <code>lib/ui/categories_details/news_listView.dart</code></h2>
+<p>كان قبل كده <code>StatelessWidget</code> بيكرر <code>NewsItem()</code> ثابت <code>sources.length</code>
+مرة، من غير ما ياخد باله فعلياً من المصدر الحقيقي لكل تاب (باج في
+النسخة الوهمية الأصلية — كل تاب كان بيعرض نفس البيانات الوهمية بالظبط).
+دلوقتي:</p>
+<pre><code class="language-dart">class NewsListview extends StatefulWidget {
+  final NewsApiService newsApiService;
+  final String sourceId;
+  const NewsListview({super.key, required this.newsApiService, required this.sourceId});
+  @override
+  State&lt;NewsListview&gt; createState() =&gt; _NewsListviewState();
+}
+
+class _NewsListviewState extends State&lt;NewsListview&gt; {
+  late Future&lt;List&lt;ArticleModel&gt;&gt; _articlesFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _articlesFuture = widget.newsApiService.getTopHeadlines(sourceId: widget.sourceId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder&lt;List&lt;ArticleModel&gt;&gt;(
+      future: _articlesFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return Center(child: Text(&#39;Failed to load articles: ${snapshot.error}&#39;));
+        }
+        final articles = snapshot.data ?? [];
+        if (articles.isEmpty) {
+          return const Center(child: Text(&#39;No articles found&#39;));
+        }
+        return ListView.separated(
+          padding: EdgeInsets.symmetric(vertical: 20),
+          itemBuilder: (context, index) =&gt; NewsItem(article: articles[index]),
+          separatorBuilder: (context, index) =&gt; SizedBox(height: 16),
+          itemCount: articles.length,
+        );
+      },
+    );
+  }
+}
+</code></pre>
+<p>الملف ده بيعكس نمط القسم 9 بالظبط، بس على مستوى شاشة أصغر:</p>
+<ul>
+<li>نفس التحويل من <code>StatelessWidget</code> لـ <code>StatefulWidget</code>، ونفس السبب
+(محتاج <code>initState</code> عشان يجيب البيانات مرة واحدة بالظبط لكل تاب، مش
+مع كل إعادة بناء — كل عنصر (child) جوه <code>TabBarView</code> أصلاً بيتبني
+مرة واحدة بس وبيفضل محتفظ بحالته بواسطة <code>DefaultTabController</code>، وده
+كمان بيمنع إعادة الجلب في كل مرة ترجع فيها لتاب زرته قبل كده).</li>
+<li><code>widget.newsApiService.getTopHeadlines(sourceId: widget.sourceId)</code> —
+كل تاب بيجيب أخبار خاصة <strong>بمصدره هو بالظبط</strong>، وده اللي بيصلّح الباج
+الأصلي اللي كل تاب كان فيه بيعرض نفس الليست.</li>
+<li>نفس حالات <code>FutureBuilder</code> (انتظار/خطأ/فاضي/بيانات) زي القسم 9، بس
+على مستوى عنصر الليست بدل مستوى التاب بار كله — يعني لو أخبار مصدر
+واحد فشلت، التاب ده بس هو اللي هيعرض خطأ، والباقي مش هيتأثر.</li>
+<li><code>ListView.separated(itemBuilder: ..., separatorBuilder: ..., itemCount: articles.length)</code> — نفس الشكل من النسخة الأصلية، بس
+دلوقتي مربوط بـ <code>articles.length</code> (رقم حقيقي متغير) بدل
+<code>sources.length</code> (كان دايماً نفس الرقم الوهمي <code>8</code>)، و
+<code>NewsItem(article: articles[index])</code> دلوقتي بيمرر بيانات حقيقية لكل
+كارت بدل ما يبني widget فاضي بلا باراميترات.</li>
+</ul>
+<hr>
+<h2>11. <code>lib/ui/categories_details/news_item.dart</code></h2>
+<p>كان قبل كده بيثبّت عنوان معين، وكاتب معين، ووقت ثابت (&quot;15 minutes
+ago&quot;)، وكان دايماً بيحمّل نفس صورة الـ asset المحلية. دلوقتي بياخد
+<code>ArticleModel</code> حقيقي:</p>
+<pre><code class="language-dart">class NewsItem extends StatelessWidget {
+  final ArticleModel article;
+  const NewsItem({super.key, required this.article});
+</code></pre>
+<ul>
+<li>فضل <code>StatelessWidget</code> — الـ widget ده مالوش أي حالة (state) خاصة
+بيه، هو بس بيعرض أي <code>ArticleModel</code> بيتديله. كل شغل الـ async بيحصل
+في مستوى أعلى جوه <code>NewsListview</code>.</li>
+</ul>
+<pre><code class="language-dart">          ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: article.urlToImage == null
+                ? Image.asset(&quot;assets/images/news_img.png&quot;, fit: BoxFit.cover, height: imageHeight)
+                : Image.network(
+                    article.urlToImage!,
+                    fit: BoxFit.cover,
+                    height: imageHeight,
+                    errorBuilder: (context, error, stackTrace) =&gt;
+                        Image.asset(&quot;assets/images/news_img.png&quot;, fit: BoxFit.cover, height: imageHeight),
+                  ),
+          ),
+</code></pre>
+<ul>
+<li><code>article.urlToImage == null</code> — زي ما اتقال في القسم 7، <code>urlToImage</code>
+فعلاً nullable في الموديل لأن NewsAPI بتسيبها فاضية كتير. لما تكون
+<code>null</code>، مفيش أصلاً URL نحاول نحمّله، فالفرع ده بيروح على طول للصورة
+المحلية البديلة (<code>assets/images/news_img.png</code>، نفس الصورة اللي
+النسخة الوهمية القديمة كانت بتستخدمها دايماً).</li>
+<li><code>Image.network(article.urlToImage!, ...)</code> — لما يكون فيه URL فعلاً،
+يتحمّل من الشبكة. علامة <code>!</code> آمنة هنا تحديداً لأن الفرع ده محمي بشرط
+<code>== null</code> فوق — نظام الأنواع مش قادر يستنتج كده لوحده جوه الـ ternary،
+فالـ <code>!</code> هنا بتوثّق إننا &quot;لسه أثبتنا إن القيمة مش null&quot;.</li>
+<li><code>errorBuilder: (context, error, stackTrace) =&gt; Image.asset(...)</code> —
+بيتعامل مع حالة فشل تانية مختلفة: الـ URL موجود (مش <code>null</code>) بس تحميل
+الصورة فشل (لينك ميت، مشكلة شبكة، 404). من غيره، URL صورة معطوب كان
+هيظهر أيقونة الصورة المكسورة الافتراضية بتاعة Flutter (X أحمر).
+ده مسار fallback تاني منفصل عن التحقق من الـ null فوق، والاتنين
+بيوصلوا لنفس الصورة البديلة.</li>
+</ul>
+<pre><code class="language-dart">          Text(article.title, style: Theme.of(context).textTheme.labelLarge),
+          Row(
+            children: [
+              Text(&quot;By : ${article.author ?? article.sourceName}&quot;, style: ...),
+              Spacer(),
+              Text(article.publishedAt.split(&#39;T&#39;).first, style: ...),
+            ],
+          ),
+</code></pre>
+<ul>
+<li><code>article.title</code> — عنوان حقيقي بدل قصة الـ canyoneering الثابتة.</li>
+<li><code>article.author ?? article.sourceName</code> — لما <code>author</code> تكون <code>null</code>
+(حالة شائعة)، يظهر بدلها اسم المصدر (زي &quot;By : Reuters&quot;) بدل ما
+يظهر لايبل &quot;By :&quot; فاضي. ده قرار الـ fallback على مستوى الواجهة اللي
+القسم 7 سابه بالعمد لطبقة الواجهة بدل ما يحطه كـ قيمة افتراضية جوه
+الموديل.</li>
+<li><code>article.publishedAt.split(&#39;T&#39;).first</code> — <code>publishedAt</code> الجاي من
+NewsAPI هو timestamp بصيغة ISO-8601، زي
+<code>&quot;2026-08-11T14:32:00Z&quot;</code>. <code>.split(&#39;T&#39;)</code> بيقسّمه لـ
+<code>[&quot;2026-08-11&quot;, &quot;14:32:00Z&quot;]</code>؛ <code>.first</code> بياخد جزء التاريخ بس. ده بديل
+بسيط ومقصود للوقت النسبي الثابت في النسخة الأصلية (&quot;15 minutes ago&quot;)
+— عمل تنسيق وقت نسبي فعلي كويس (زي &quot;3 hours ago&quot; حقيقية) محتاج
+مكتبة زي <code>timeago</code>، وده خارج نطاق الحصة دي اللي مركزة على <code>Dio</code>.
+يستاهل تتكلم عنها للطلاب كـ &quot;نقطة ممكن توسّعوا فيها&quot; مش كـ فيتشر
+خلصان.</li>
+</ul>
+<hr>
+<h2>12. <code>lib/ui/screens/home_screen.dart</code></h2>
+<p>سطر واحد بس اتغيّر:</p>
+<pre><code class="language-dart">body: selectedCategory == null
+    ? CategoriesContent(onCategoryClicked: onCategoryClicked)
+    : CategoriesDetailsContent(category: selectedCategory!),
+</code></pre>
+<p>قبل كده كان بينده على <code>CategoriesDetailsContent()</code> من غير أي
+باراميترات. توصيلة الضغط على الفئة (<code>onCategoryClicked</code>،
+<code>setState(() =&gt; selectedCategory = category)</code>) كانت موجودة أصلاً قبل
+الفرع ده — ده مجرد تبديل جسم الشاشة (body) بشرط، مش
+<code>Navigator.push</code>. الفجوة الوحيدة كانت إن <code>CategoriesDetailsContent</code> ما
+كانتش عارفة <strong>أي فئة</strong> اتضغطت؛ دلوقتي بعد ما بقى محتاج باراميتر
+<code>category</code> (القسم 9)، <code>selectedCategory!</code> (مش <code>null</code> لأن الفرع ده من
+الـ ternary بيتنفذ بس لما ماتكونش <code>null</code>) بتتمرر للـ widget.</p>
+<hr>
+<h2>13. إيه اللي المفروض تعرضه لايف</h2>
+<ol>
+<li>افتح الـ console، اضغط على فئة، ووري الطلاب مخرجات
+<code>PrettyDioLogger</code>: الـ URL بتاع الطلب، والـ header <code>X-Api-Key</code>
+المحقون، ورد الـ JSON الخام — ده بيربط القسم 4 (interceptor)
+والقسم 5 (logger) مباشرة بحاجة شايفينها بعنيهم.</li>
+<li>غيّر المفتاح مؤقتاً في <code>api_constants.dart</code> (<code>&quot;bad-key&quot;</code>) ووري
+خطأ <code>401</code> وهو ظاهر عن طريق <code>snapshot.hasError</code> في الواجهة — ده
+بيوضّح السلسلة كاملة: interceptor ← <code>Dio</code> ← <code>DioException</code> ←
+<code>FutureBuilder</code>.</li>
+<li>اختار فئة/مصدر معروف إن فيهم مقالات بـ <code>author</code> أو <code>urlToImage</code>
+بـ <code>null</code>، ووري إن واجهة الـ fallback مش بتعمل كراش — ده بيربط
+بقرار جعل الحقول nullable في الموديل (القسم 7).</li>
+</ol>
+
+</body>
+</html>

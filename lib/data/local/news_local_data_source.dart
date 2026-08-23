@@ -37,8 +37,12 @@ abstract class NewsLocalDataSource {
   /// See [hasFreshSources].
   bool hasFreshArticles(String sourceId);
 
-  /// Housekeeping: drops every past-TTL entry from both caches so they cannot
-  /// grow without bound.
+  /// Housekeeping: drops entries old enough that nobody would want them even
+  /// offline, so the caches cannot grow without bound.
+  ///
+  /// Deliberately a *much* longer horizon than the freshness TTL. Evicting at
+  /// the TTL would delete precisely the stale entries [readSources] exists to
+  /// serve, and the offline fallback would only work for an hour.
   Future<void> evictExpired();
 
   /// Wipes both caches. Used by tests, and by a future "clear cache" setting.
@@ -62,8 +66,17 @@ class HiveNewsLocalDataSource implements NewsLocalDataSource {
   static const String sourcesBoxName = 'sources_cache';
   static const String articlesBoxName = 'articles_cache';
 
-  /// How long a cached entry counts as fresh.
+  /// How long a cached entry counts as fresh — i.e. good enough to serve
+  /// without asking the network at all.
   static const Duration ttl = Duration(hours: 1);
+
+  /// How long a cached entry is kept on disk at all.
+  ///
+  /// Two different horizons, two different questions. [ttl] answers "can I skip
+  /// the network?"; [retention] answers "is this so old it is only taking up
+  /// space?". Between the two, an entry is useless for a normal load and still
+  /// valuable when the phone is offline.
+  static const Duration retention = Duration(days: 7);
 
   final Box<CachedSources> _sourcesBox;
   final Box<CachedArticles> _articlesBox;
@@ -114,15 +127,15 @@ class HiveNewsLocalDataSource implements NewsLocalDataSource {
 
   @override
   Future<void> evictExpired() async {
-    final staleSources = _sourcesBox.keys
-        .where((key) => !_isFresh(_sourcesBox.get(key)?.savedAt))
+    final deadSources = _sourcesBox.keys
+        .where((key) => _isPastRetention(_sourcesBox.get(key)?.savedAt))
         .toList();
-    await _sourcesBox.deleteAll(staleSources);
+    await _sourcesBox.deleteAll(deadSources);
 
-    final staleArticles = _articlesBox.keys
-        .where((key) => !_isFresh(_articlesBox.get(key)?.savedAt))
+    final deadArticles = _articlesBox.keys
+        .where((key) => _isPastRetention(_articlesBox.get(key)?.savedAt))
         .toList();
-    await _articlesBox.deleteAll(staleArticles);
+    await _articlesBox.deleteAll(deadArticles);
   }
 
   @override
@@ -134,4 +147,8 @@ class HiveNewsLocalDataSource implements NewsLocalDataSource {
   /// Null means "no entry", which is never fresh.
   static bool _isFresh(DateTime? savedAt) =>
       savedAt != null && DateTime.now().difference(savedAt) <= ttl;
+
+  /// Null means "no entry", which is nothing to delete.
+  static bool _isPastRetention(DateTime? savedAt) =>
+      savedAt != null && DateTime.now().difference(savedAt) > retention;
 }

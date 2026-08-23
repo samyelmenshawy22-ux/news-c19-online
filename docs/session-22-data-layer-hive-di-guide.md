@@ -447,12 +447,51 @@ successful call into an error screen because the optional optimisation failed
 would be absurd. This is a deliberate contract, documented on the abstract
 class, not an accidental empty catch.
 
-### 6.5 Two boxes, keyed by the id you already have
+### 6.5 Two time horizons, not one
+
+```dart
+static const Duration ttl = Duration(hours: 1);        // "can I skip the network?"
+static const Duration retention = Duration(days: 7);   // "is this just taking up space?"
+```
+
+This is the subtlest decision in the file, and it is worth the paragraph.
+
+`evictExpired()` runs once at startup so the boxes cannot grow forever.
+The obvious implementation deletes everything past the TTL — and it is wrong.
+The offline fallback (branch 3 of the policy table) works by serving cached
+data **at any age**. If startup eviction deleted everything over an hour old,
+the offline demo would only work for an hour after the last successful fetch,
+and then silently start showing error screens.
+
+So there are two separate questions with two separate answers:
+
+- **Freshness (`ttl`, 1 hour)** — decides whether to skip the network. Past it,
+  we go and fetch.
+- **Retention (`retention`, 7 days)** — decides when the entry is so old that
+  nobody would want it even offline. Past it, we reclaim the disk.
+
+Between the two, an entry is useless for a normal load and still valuable when
+the phone has no signal. There is a test named *"evictExpired keeps
+stale-but-usable entries"* that exists purely to keep these two horizons from
+collapsing back into one.
+
+It is also why the eviction call in `setupServiceLocator()` can be
+fire-and-forget:
+
+```dart
+unawaited(getIt<NewsLocalDataSource>().evictExpired());
+```
+
+It runs alongside the first screen's reads. That would be a race if it evicted
+on the TTL — a read might or might not find its entry. Evicting on the
+retention horizon means the only entries it can delete out from under a read
+are ones nothing would have wanted anyway.
+
+### 6.6 Two boxes, keyed by the id you already have
 
 ```dart
 static const String sourcesBoxName = 'sources_cache';   // key = category id
 static const String articlesBoxName = 'articles_cache'; // key = source id
-static const Duration ttl = Duration(hours: 1);
 ```
 
 Two boxes rather than one shared box with prefixed keys
@@ -461,7 +500,7 @@ holds two different value types has to be `Box<dynamic>`, which throws away the
 typed `get` that §5 was all about. Two typed boxes, plain keys, no prefixes to
 parse.
 
-### 6.6 The sync/async asymmetry
+### 6.7 The sync/async asymmetry
 
 ```dart
 bool hasFreshSources(String category);              // sync
@@ -975,7 +1014,9 @@ caching and IndexedDB behaviour, which muddies the demo.
    the cache is under an hour old, so the app never asked.
 3. **Kill the app, turn on airplane mode, reopen, same category.** Everything
    still renders. That is branch 3, and it is the demo this whole session
-   exists for.
+   exists for. It works no matter how long ago you fetched — try it again
+   tomorrow — because eviction is on the 7-day retention horizon, not the
+   1-hour freshness TTL (§6.5).
 4. **Airplane mode, open a category you have never opened.** The error screen
    with a working "Try again". Branch 4 — there is genuinely nothing to show.
 5. **Change `kApproach` in `lib/ui/screens/home_screen.dart`** to `cubit`, then

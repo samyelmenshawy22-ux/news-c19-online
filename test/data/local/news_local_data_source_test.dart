@@ -137,28 +137,46 @@ void main() {
   });
 
   group('housekeeping', () {
-    test('evictExpired drops stale entries and keeps fresh ones', () async {
+    test('evictExpired drops entries past the retention window', () async {
       await sourcesBox.put(
-        'stale',
+        'ancient',
         CachedSources(
           sources: [Source(id: 'old')],
-          savedAt: DateTime.now().subtract(const Duration(hours: 2)),
+          savedAt: DateTime.now().subtract(const Duration(days: 30)),
         ),
       );
       await dataSource.saveSources('fresh', [Source(id: 'new')]);
       await articlesBox.put(
-        'stale-source',
+        'ancient-source',
         CachedArticles(
           articles: [Article(title: 'Old')],
-          savedAt: DateTime.now().subtract(const Duration(days: 1)),
+          savedAt: DateTime.now().subtract(const Duration(days: 30)),
         ),
       );
 
       await dataSource.evictExpired();
 
-      expect(await dataSource.readSources('stale'), isNull);
+      expect(await dataSource.readSources('ancient'), isNull);
       expect((await dataSource.readSources('fresh'))!.single.id, 'new');
-      expect(await dataSource.readArticles('stale-source'), isNull);
+      expect(await dataSource.readArticles('ancient-source'), isNull);
+    });
+
+    test('evictExpired keeps stale-but-usable entries', () async {
+      // The regression test for the offline demo: eviction runs at startup, so
+      // if it deleted everything past the freshness TTL it would delete exactly
+      // the entries the offline fallback serves. Retention is the longer horizon.
+      await sourcesBox.put(
+        'stale',
+        CachedSources(
+          sources: [Source(id: 'yesterday')],
+          savedAt: DateTime.now().subtract(const Duration(days: 2)),
+        ),
+      );
+
+      await dataSource.evictExpired();
+
+      expect(dataSource.hasFreshSources('stale'), isFalse);
+      expect((await dataSource.readSources('stale'))!.single.id, 'yesterday');
     });
 
     test('clear empties both caches', () async {

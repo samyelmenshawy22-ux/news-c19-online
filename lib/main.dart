@@ -13,7 +13,10 @@ Future<void> main() async {
   // bindings have to exist before it runs.
   WidgetsFlutterBinding.ensureInitialized();
 
-  await Hive.initFlutter(); // picks the app documents directory for us
+  // Picks the app documents directory for us. The argument is a subfolder: on
+  // a phone it barely matters, but on desktop the documents directory is the
+  // user's own Documents folder, and dropping loose .hive files there is rude.
+  await Hive.initFlutter('news_app_c19');
   Hive.registerAdapters(); // teaches Hive about Source, Article and the caches
 
   // Builds the object graph: boxes, dio, api service, local data source,

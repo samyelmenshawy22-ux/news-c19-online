@@ -43,9 +43,26 @@ dependencies:
   timeago: ^3.7.1
   flutter_bloc: ^9.1.1
 
+  # Local storage. hive_ce is the pure-Dart key-value database; hive_ce_flutter
+  # adds Hive.initFlutter(), which picks the right directory on each platform.
+  hive_ce: ^2.19.3
+  hive_ce_flutter: ^2.3.4
+
+  # Service locator used for dependency injection. See lib/core/di/.
+  get_it: ^9.2.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
+
+  # Generates the Hive TypeAdapters from lib/hive/hive_adapters.dart.
+  # Run: dart run build_runner build --delete-conflicting-outputs
+  #
+  # Pinned below 1.11.3 on purpose: that release needs analyzer ^14, which needs
+  # meta ^1.18.3, but flutter_test from this Flutter SDK pins meta to 1.18.0.
+  # Raise this once the SDK ships a newer meta.
+  hive_ce_generator: ">=1.11.2 <1.11.3"
+  build_runner: ^2.5.4
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is

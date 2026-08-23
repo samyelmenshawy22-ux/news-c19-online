@@ -951,8 +951,12 @@ Future<void> main() async {
 1. **`WidgetsFlutterBinding.ensureInitialized()`** — الـ `initFlutter` بتمدّ
    إيدها لـ `path_provider`، وده plugin، والـ plugins محتاجة الـ binding. لو
    سِبتها هتاخد *"Binding has not yet been initialized"*.
-2. **`Hive.initFlutter()`** — بتقرر ملفات قاعدة البيانات هتعيش فين. على Android
-   ده مجلد مستندات التطبيق؛ وعلى الويب ده IndexedDB والمسار بيتجاهل.
+2. **`Hive.initFlutter('news_app_c19')`** — بتقرر ملفات قاعدة البيانات هتعيش
+   فين. على Android ده جوّه مجلد مستندات التطبيق نفسه؛ وعلى الويب ده IndexedDB
+   والمسار بيتجاهل. والباراميتر ده اسم مجلد فرعي، ومش زينة: على Windows و macOS
+   الـ "documents directory" هو مجلد Documents بتاع **المستخدم** نفسه، يعني
+   نداء `initFlutter()` من غير باراميتر بيرمي `sources_cache.hive` و
+   `articles_cache.hive` جوّاه على طول. مرّر مجلد فرعي دايماً.
 3. **`Hive.registerAdapters()`** — بتعرّف Hive على الأربع أنواع بتوعنا. لازم
    تيجي قبل أي `openBox` لـ box بنوع؛ الـ box مش هتقدر تفكّ حاجة Hive مش عارفة
    تحلّلها.

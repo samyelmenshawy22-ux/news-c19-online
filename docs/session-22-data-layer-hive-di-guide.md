@@ -976,9 +976,13 @@ Four steps, and none of them can move:
 1. **`WidgetsFlutterBinding.ensureInitialized()`** — `initFlutter` reaches for
    `path_provider`, which is a plugin, and plugins need the binding. Skip this
    and you get *"Binding has not yet been initialized"*.
-2. **`Hive.initFlutter()`** — decides where the database files live. On Android
-   that is the app documents directory; on web it is IndexedDB and the path is
-   ignored.
+2. **`Hive.initFlutter('news_app_c19')`** — decides where the database files
+   live. On Android that is inside the app's own documents directory; on web it
+   is IndexedDB and the path is ignored. The argument is a subfolder name, and
+   it is not decoration: on Windows and macOS the "documents directory" is the
+   *user's* Documents folder, so calling `initFlutter()` with no argument drops
+   `sources_cache.hive` and `articles_cache.hive` straight into it. Always pass
+   a subfolder.
 3. **`Hive.registerAdapters()`** — teaches Hive about our four types. Must come
    before any `openBox` of a typed box; the box cannot decode what Hive cannot
    parse.
